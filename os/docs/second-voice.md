@@ -1524,7 +1524,12 @@ order is kept. A written turn is the same from the chat on.
   ahead, and at the answer's end; a line said while calls run ("Brighter."
   at once, the checking line over a search) goes at once; a cut or
   declined answer drops it with the rest (`Queue::push_ending`,
-  `Queue::flush`).
+  `Queue::flush`). The agent route's reply (`agent_reply::stream_reply`)
+  holds its first piece the same way, through the same helper
+  (`LoneFirst`): its pieces keep the whitespace after their stop, so
+  "Sure. " and "It is six." go as "Sure. It is six.", the text as it came;
+  a lone word that is the whole reply is said at the stream's end, and a
+  cut or stale reply drops it with the rest.
 - **Each line's speech-to-text socket is journaled as it is taken:**
   `request N: speech to text opened in C ms, A ms of the line's sound
   waiting` (or `kept ready`). The line's sound comes in 10 ms blocks from
