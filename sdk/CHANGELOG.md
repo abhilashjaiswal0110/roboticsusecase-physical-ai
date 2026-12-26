@@ -26,6 +26,10 @@ kit needs: see [Publish your app](../os/crates/tasks/script-helper/README.md#pub
 | `say` for think fast and think slow | 0.1.48 |
 | `pai program deploy` takes the library along to an older lamp | 0.1.46 |
 
+## 0.1.113rc17.dev0 · not released
+
+- The address `pai robot new` prints shows the lamp. It was an empty page until you opened a room.
+
 ## 0.1.113rc16 · not released
 
 - `pai env ls` shows FILAMENT and The Low Ceiling. Shadow Story is no longer in this repository.
