@@ -127,6 +127,11 @@ async fn stream_reply(
         first: shared.first_words,
         ..Pieces::default()
     };
+    // A lone first word is said joined with the piece after it, as on the
+    // local chat ([`LoneFirst`]); alone at the stream's end, and dropped
+    // with the rest on a cut.
+    let mut lone = LoneFirst::default();
+    let mut begun = false;
     loop {
         let event = stream.next().await;
         if stale() {
@@ -151,7 +156,14 @@ async fn stream_reply(
             .map(Some)
             .chain(text.is_none().then_some(None))
         {
-            let Some(piece) = splitter.push(next)? else {
+            let mut out = splitter.push(next)?.and_then(|piece| {
+                let holds = !std::mem::replace(&mut begun, true);
+                lone.piece((piece.clone(), piece), holds)
+            });
+            if next.is_none() {
+                out = out.or_else(|| lone.flush());
+            }
+            let Some((spoken, piece)) = out else {
                 continue;
             };
             if stale() {
@@ -166,12 +178,8 @@ async fn stream_reply(
             while let Some(result) = speech.try_join_next() {
                 result.map_err(|_| Stop::Failed(Fault::Local))?;
             }
-            let packets = start_speech(
-                shared,
-                &mut speech,
-                piece.clone(),
-                net::Turn { request, heard_at },
-            );
+            let packets =
+                start_speech(shared, &mut speech, spoken, net::Turn { request, heard_at });
             tx.send((piece, packets, false))
                 .await
                 .map_err(|_| Stop::Gone)?;
@@ -405,6 +413,41 @@ mod tests {
                     })
                 ));
             }
+        }
+    }
+
+    /// lamp-9e5f, 26 Dec (ux-audio): the voice says a lone word as a whole
+    /// utterance, with about 0.5 s of silence after it, so an answer whose
+    /// first piece was one word paused there. The agent's pieces end at the
+    /// whitespace after a stop, so "Sure. It is six." went as "Sure. " first:
+    /// it is said joined with the piece after it, its text as it came, and
+    /// the lamp's words keep it once. A lone word that is the whole reply is
+    /// said once; a first sentence of two words goes as it is.
+    #[tokio::test]
+    async fn a_lone_first_word_is_said_joined_with_the_next_piece() {
+        for (reply, pieces) in [
+            ("Sure. It is six.", vec!["Sure. It is six."]),
+            ("Sure.", vec!["Sure."]),
+            ("Sure thing. It is six.", vec!["Sure thing. ", "It is six."]),
+        ] {
+            let chunks = reply
+                .chars()
+                .map(|c| Ok(ChatEvent::Text(c.to_string())))
+                .chain([Ok(ChatEvent::Done)]);
+            let (adapter, mut engine) = fixture(stream::iter(chunks).boxed());
+            let events = run(&mut engine, Asker::Spoken, "What time is it?").await;
+            assert_eq!(*adapter.speech.lock().unwrap(), pieces, "{reply}");
+            let transcript: Vec<&str> = events
+                .iter()
+                .filter_map(|event| match event {
+                    ProviderOutput::Transcript { text, .. } if !text.is_empty() => {
+                        Some(text.as_str())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(transcript, pieces, "{reply}");
+            assert_eq!(engine.shared.lamp_said.lock().unwrap().1, reply);
         }
     }
 
