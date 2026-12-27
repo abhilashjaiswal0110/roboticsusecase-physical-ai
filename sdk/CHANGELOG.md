@@ -29,6 +29,7 @@ kit needs: see [Publish your app](../os/crates/tasks/script-helper/README.md#pub
 ## 0.1.113rc17.dev0 · not released
 
 - The address `pai robot new` prints shows the lamp. It was an empty page until you opened a room.
+- Without Chrome, `pai env open` says which browser to install, and no longer to fix the environment's source. `pai env test` says when your robot is in another environment, and how to open yours again.
 
 ## 0.1.113rc16 · not released
 
