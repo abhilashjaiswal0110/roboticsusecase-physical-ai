@@ -118,7 +118,7 @@ lamp-4b27 is a HAT v2 lamp, ReSpeaker variant (ReSpeaker Lite `2886:0019`, mic a
 | chip0 / 100 (PD4) | unused | reset button | harmless |
 | chip1 / 9 (PL9) | slide switch position 1 | privacy switch, LOW = muted | usable: position 1 = mic off |
 | chip1 / 4, 12, 5 | switch position 2, BT_2, BT_3 | not read | BT_2 and BT_3 do nothing |
-| chip0 / 100 (PD4) | unused TOUCH2 net | reset button (held, then let go, asks a factory reset) | the floating net drops low about 9 times a second; lampOS logs a reset press for each |
+| chip0 / 100 (PD4) | unused TOUCH2 net | reset button (held, then let go, asks a factory reset) | the head's touch chip pulls this net low; lampOS logs a reset press about 9 times a second |
 | PD5 (pwm5) | fan PWM | overlay not enabled (only `spi3-cs0-cs1-spidev i2c0`) | fan runs at full speed |
 | UART7 | expansion | overlay not enabled | no `/dev/ttyS7` |
 | ReSpeaker Lite, card `Lite` | speaker + mic | lamp-voice opens card `device_cmedia` (the v1 C-Media speaker) | lamp-voice fails at start; no voice, the mic stays closed, the ring (owned by lamp-voice) is dark |

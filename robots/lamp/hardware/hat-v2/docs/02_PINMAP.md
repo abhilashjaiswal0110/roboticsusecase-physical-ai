@@ -50,7 +50,7 @@ Danh sách overlay **cấm** bật (vì đè lên chân HAT) có trong [`code/co
 
 ### UART7: mặc định có đăng nhập (25/12)
 
-Kit nhà máy bật sẵn đăng nhập trên cổng này: `serial-getty@ttyS7`, 115200 8N1, user `orangepi` với mật khẩu của nó. Dùng adapter USB‑UART mức 3.3V: chân 8 (TX) nối RX của adapter, chân 10 (RX) nối TX của adapter, GND nối GND. Để hở chân nguồn của adapter. Đã đọc và ghi trên đèn thật ngày 25/12.
+Kit nhà máy bật sẵn đăng nhập trên cổng này, không phải image lampOS: `hatv2-setup.sh` với `serial-getty-uart7.conf`, cả hai nằm trong `robots/lamp/hardware/test/tools/hatv2` ở nhánh [`hw-first/kit-hat-v2`](https://github.com/autonomous-ai/physical-ai/tree/hw-first/kit-hat-v2/robots/lamp/hardware/test/tools/hatv2). Đó là `serial-getty@ttyS7`, 115200 8N1, user `orangepi` với mật khẩu của nó. Dùng adapter USB‑UART mức 3.3V: chân 8 (TX) nối RX của adapter, chân 10 (RX) nối TX của adapter, GND nối GND. Để hở chân nguồn của adapter. Đã đọc và ghi trên đèn thật ngày 25/12.
 
 - **Connector** chỉ gắn khi cần, tuỳ phiên bản.
 - **Log khởi động** không ra cổng này, chỉ ra cổng debug riêng của board (UART0).

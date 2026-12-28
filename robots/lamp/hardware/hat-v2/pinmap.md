@@ -42,6 +42,8 @@ In the kernel's global numbering (`/sys/kernel/debug/gpio`) gpiochip1 starts at 
 | 40 | PL13 | chip1 / 13 | ENC SW | — | 10k pull-up on the HAT | EC11 encoder's button: **dropped, not fitted**, free |
 | 6, 9, 14, 20, 25, 30, 34, 39 | — | — | GND | | | |
 
+**Touch 2 blinks while the LED ring is bright** (measured 8 Dec): with all 32 LEDs at full white, line 98 drops LOW about 6 times a second, for 1.2 ms at most each time. With the ring dark it doesn't. So count a touch only after 80 ms LOW without a break, and a release after 100 ms HIGH.
+
 Slide switch (PL9 + PL4, middle pin to GND, 10k pull-ups on the HAT):
 
 | PL9 | PL4 | Meaning |
@@ -68,7 +70,7 @@ overlays=spi3-cs0-cs1-spidev i2c0 uart7 pwm5
 
 ### UART7: a login by default (25 Dec)
 
-The factory kit puts a login on this port: `serial-getty@ttyS7`, 115200 8N1, user `orangepi` with its password. Use a USB serial adapter with 3.3 V signals: pin 8 (TX) to its RX, pin 10 (RX) to its TX, and GND to GND. Leave its power pin open. Read and written on a real lamp on 25 Dec.
+The factory kit puts a login on this port, not the lampOS image: `hatv2-setup.sh` with `serial-getty-uart7.conf`, both in `robots/lamp/hardware/test/tools/hatv2` on the branch [`hw-first/kit-hat-v2`](https://github.com/autonomous-ai/physical-ai/tree/hw-first/kit-hat-v2/robots/lamp/hardware/test/tools/hatv2). It is `serial-getty@ttyS7`, 115200 8N1, user `orangepi` with its password. Use a USB serial adapter with 3.3 V signals: pin 8 (TX) to its RX, pin 10 (RX) to its TX, and GND to GND. Leave its power pin open. Read and written on a real lamp on 25 Dec.
 
 - **The connector** is fitted on demand, depending on the version.
 - **Boot messages** don't come here, only on the board's own debug port (UART0).
