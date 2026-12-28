@@ -69,7 +69,16 @@ struct Fake {
     fail_discard: bool,
 }
 
+thread_local! {
+    /// When each device of this test began to record.
+    static STARTS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+}
+
 impl Capture for Fake {
+    fn start(&mut self) -> io::Result<()> {
+        STARTS.with_borrow_mut(|starts| starts.push(self.clock.get()));
+        Ok(())
+    }
     fn read(&mut self, into: &mut [i16]) -> io::Result<usize> {
         self.events
             .borrow_mut()
@@ -769,6 +778,7 @@ fn pcm_export_requires_a_complete_current_read_and_keeps_its_source_time() {
                         fail_discard: false,
                     })
                 },
+                || None,
                 false,
                 || fence_stays || clock.get() == START,
                 |samples, permit, sequence, at_us| {
@@ -809,6 +819,7 @@ fn pcm_partial_read_is_destroyed_by_mute_and_never_replayed_after_reopen() {
         .tick_export_while(
             || clock.get(),
             || panic!("muted"),
+            || None,
             false,
             || true,
             |_, _, _, _| copies += 1,
@@ -833,6 +844,7 @@ fn pcm_partial_read_is_destroyed_by_mute_and_never_replayed_after_reopen() {
         .tick_export_while(
             || clock.get(),
             || panic!("already open"),
+            || None,
             false,
             || true,
             |_, permit, sequence, at| stamps.push((permit, sequence, at)),
@@ -913,6 +925,7 @@ fn closing_between_complete_blocks_leaves_one_sequence_gap_even_for_a_short_mute
                     fail_discard: false,
                 })
             },
+            || None,
             false,
             || true,
             |_, _, sequence, _| emitted.push(sequence),
@@ -958,37 +971,68 @@ fn read_failure_reserves_a_gap_and_sequence_exhaustion_still_drops_the_handle() 
 
 /// A HAT v2's ES8389 takes some 200 ms to open, and Voice renews every 20 ms
 /// meanwhile. The program's capture thread as it is: each turn it takes the
-/// renewals that are waiting, then ticks. `said` gives what Voice said at a
-/// time, or nothing. Returns when each block came out, after the start.
+/// renewals that are waiting, then ticks, and behind a slow open it takes those
+/// that came meanwhile. `said` gives what Voice said at a time, or nothing.
+/// Returns when each block came out, after the start.
 fn beside_a_slow_chip(
     fixture: &mut Fixture,
     said: impl Fn(u64) -> Option<(&'static str, u64, bool)>,
 ) -> Vec<u64> {
     const OPEN_US: u64 = 200_000;
     const RENEW_US: u64 = 20_000;
+    let clock = fixture.clock.clone();
+    let events = fixture.events.clone();
     let (mut due, mut sequence) = (START, 0);
-    let mut blocks = Vec::new();
-    while fixture.clock.get() < START + 3_000_000 {
-        while due <= fixture.clock.get() {
-            if let Some((session, generation, permitted)) = said(due - START) {
+    // The next renewal that is waiting by now.
+    let renewal = RefCell::new(move |now: u64| {
+        while due <= now {
+            let at = due;
+            due += RENEW_US;
+            if let Some((session, generation, permitted)) = said(at - START) {
                 sequence += 1;
-                let mut renewal = lease(sequence, due, permitted);
+                let mut renewal = lease(sequence, at, permitted);
                 renewal.session_id = session.into();
                 renewal.microphone_generation = generation;
-                // A refused word closes the gate; the program goes on.
-                let _ = fixture.observe(renewal);
+                return Some(envelope(renewal));
             }
-            due += RENEW_US;
         }
-        if fixture
-            .tick(BLOCK, OPEN_US, 0, false, false)
-            .unwrap()
-            .is_some()
-        {
-            blocks.push(fixture.clock.get() - START);
+        None
+    });
+    let mut blocks = Vec::new();
+    while clock.get() < START + 3_000_000 {
+        loop {
+            let message = (renewal.borrow_mut())(clock.get());
+            let Some(message) = message else { break };
+            // A refused word closes the gate; the program goes on.
+            let _ = fixture.owner.observe(&message, clock.get(), 10_000);
+        }
+        let emission = fixture
+            .owner
+            .tick_export_while(
+                || clock.get(),
+                || {
+                    events.borrow_mut().push((Event::Open, clock.get()));
+                    clock.set(clock.get() + OPEN_US);
+                    Ok(Fake {
+                        clock: clock.clone(),
+                        events: events.clone(),
+                        count: BLOCK,
+                        read_us: 0,
+                        fail_read: false,
+                        fail_discard: false,
+                    })
+                },
+                || (renewal.borrow_mut())(clock.get()),
+                false,
+                || true,
+                |_, _, _, _| {},
+            )
+            .unwrap();
+        if emission.is_some() {
+            blocks.push(clock.get() - START);
         }
         // One turn of the program's loop.
-        fixture.clock.set(fixture.clock.get() + 2_000);
+        clock.set(clock.get() + 2_000);
     }
     blocks
 }
@@ -1018,6 +1062,12 @@ fn a_chip_that_takes_200_ms_to_open_is_heard() {
         "read before the chip was open"
     );
     assert_eq!(opens.len(), 1, "one opening is enough: {opens:?}");
+    let starts = STARTS.with_borrow(Clone::clone);
+    assert_eq!(
+        starts,
+        [START + 200_000],
+        "it records only under a permission"
+    );
 }
 
 #[test]
@@ -1050,5 +1100,6 @@ fn a_slow_chip_with_nothing_new_said_gives_no_block_and_stays_closed() {
     let blocks = beside_a_slow_chip(&mut fixture, |at| (at == 0).then_some((SESSION, 1, true)));
     assert!(blocks.is_empty(), "{blocks:?}");
     assert!(times(&fixture, Event::Read).is_empty());
+    assert!(STARTS.with_borrow(Vec::is_empty), "it recorded unpermitted");
     assert!(!fixture.owner.is_open());
 }

@@ -93,12 +93,19 @@ impl Device {
         {
             return Err(io::Error::other("room microphone rate is not 16 kHz"));
         }
-        pcm.start().map_err(io::Error::other)?;
         Ok(Self::Alsa(pcm))
     }
 }
 
 impl Capture for Device {
+    fn start(&mut self) -> io::Result<()> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Alsa(pcm) => pcm.start().map_err(io::Error::other),
+            Self::Bus(_) => Ok(()),
+        }
+    }
+
     fn read(&mut self, samples: &mut [i16]) -> io::Result<usize> {
         match self {
             Self::Bus(input) => input.read(samples),
@@ -778,6 +785,14 @@ pub(super) fn run(arguments: &Arguments) -> io::Result<()> {
                 match owner.tick_export_while(
                     pai_ipc::monotonic_us,
                     || Device::open(&arguments.device, arguments.bus.as_deref()),
+                    // A word from before a fence is not for this opening; the
+                    // fence itself then closes it.
+                    || {
+                        input
+                            .try_iter()
+                            .find(|input| input.fence == seen_fence)
+                            .map(|input| input.message)
+                    },
                     shared.speaking.load(Ordering::Acquire),
                     || seen_fence == shared.publication.generation(),
                     |samples, permit, sequence, captured_at_us| {
