@@ -969,8 +969,8 @@ fn read_failure_reserves_a_gap_and_sequence_exhaustion_still_drops_the_handle() 
     );
 }
 
-/// A HAT v2's ES8389 takes some 200 ms to open, and Voice renews every 20 ms
-/// meanwhile. The program's capture thread as it is: each turn it takes the
+/// A HAT v2's ES8389 takes some 200 ms to open, and Voice says its permission
+/// every 10 ms meanwhile. The program's capture thread as it is: each turn it takes the
 /// renewals that are waiting, then ticks, and behind a slow open it takes those
 /// that came meanwhile. `said` gives what Voice said at a time, or nothing.
 /// Returns when each block came out, after the start.
@@ -979,7 +979,7 @@ fn beside_a_slow_chip(
     said: impl Fn(u64) -> Option<(&'static str, u64, bool)>,
 ) -> Vec<u64> {
     const OPEN_US: u64 = 200_000;
-    const RENEW_US: u64 = 20_000;
+    const RENEW_US: u64 = 10_000;
     let clock = fixture.clock.clone();
     let events = fixture.events.clone();
     let (mut due, mut sequence) = (START, 0);

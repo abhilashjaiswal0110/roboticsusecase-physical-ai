@@ -33,6 +33,9 @@ use std::{
 const TICK: Duration = Duration::from_millis(2);
 const BATCH: usize = 16;
 const CAPACITY: usize = 16;
+/// The words that wait for the capture thread while a device opens: Voice
+/// says one every 10 ms, so this holds 640 ms of them.
+const WAITING: usize = 64;
 const RETRY_US: u64 = 2_000_000;
 
 enum Device {
@@ -696,7 +699,7 @@ pub(super) fn run(arguments: &Arguments) -> io::Result<()> {
             .update(None, revoke_before_close.publication.generation());
         revoke_before_close.pcm.invalidate();
     });
-    let (send_input, input) = mpsc::sync_channel(CAPACITY);
+    let (send_input, input) = mpsc::sync_channel(WAITING);
     let (output, receive_output) = mpsc::sync_channel(CAPACITY);
     let (classes, receive_classes) = start_classes(
         pai_env::var("PAI_PRIVACY_CONTROLS").ok().as_deref(),
@@ -871,13 +874,14 @@ pub(super) fn run(arguments: &Arguments) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     /// The capture thread takes nothing while the chip opens: what Voice
-    /// renews meanwhile must fit, or the full queue takes the permission away.
+    /// says meanwhile must fit, or the full queue takes the permission away.
     #[test]
-    fn the_queue_holds_what_is_renewed_while_a_slow_chip_opens() {
-        let (opening_us, renewed_every_us) = (200_000, 20_000);
-        let (sender, _capture) = std::sync::mpsc::sync_channel(super::CAPACITY);
-        for renewal in 0..opening_us / renewed_every_us {
-            assert!(sender.try_send(renewal).is_ok(), "full at {renewal}");
+    fn the_queue_holds_what_voice_says_while_a_slow_chip_opens() {
+        // Voice's declared period for voice/privacy, and a HAT v2's opening.
+        let (opening_us, said_every_us) = (200_000, 10_000);
+        let (sender, _capture) = std::sync::mpsc::sync_channel(super::WAITING);
+        for word in 0..opening_us / said_every_us {
+            assert!(sender.try_send(word).is_ok(), "full at {word}");
         }
     }
 
