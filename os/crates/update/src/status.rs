@@ -275,7 +275,7 @@ fn beside_old(
 }
 
 /// The job's journal lines since `since` (Unix seconds), as
-/// `journalctl -o json` gives them: at most 50, within
+/// `journalctl -o json` gives them: at most [`crate::world::JOURNAL_LINES`], within
 /// [`crate::world::JOURNAL_WITHIN`], 1 MiB at most, as a put-back's read of a
 /// unit's last line is bounded. None when it can't be read.
 fn job_journal(since: u64) -> Option<String> {
@@ -288,7 +288,7 @@ fn job_journal(since: u64) -> Option<String> {
             "json",
             "--output-fields=_SYSTEMD_UNIT,MESSAGE",
             "-n",
-            "50",
+            crate::world::JOURNAL_LINES,
             "--no-pager",
             "-q",
         ]);

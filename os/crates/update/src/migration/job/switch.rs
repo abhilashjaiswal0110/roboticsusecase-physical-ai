@@ -76,10 +76,6 @@ pub(crate) const PHASES: [&str; 8] = [
     "programs", "parking", "stopping", "graph", "settings", "switch", "started", "unknown",
 ];
 
-/// The longest failure text a job's record keeps: the text is read back
-/// only for its fixed name ([`put_back`]).
-const FAILURE_MOST: usize = 4096;
-
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Job {
@@ -277,9 +273,9 @@ pub(crate) struct Blocking {
     /// For `reversed`: the marks it keeps, of [`FLAGS`], in that order.
     pub flags: Vec<&'static str>,
     /// For `reversed`: when it was last written, if it keeps no failure and
-    /// was not the person's own return. Only a record from an updater
-    /// before the failure was kept is so; its job's journal may still say
-    /// why ([`crate::refusal::put_back_in_journal`]).
+    /// was not the person's own return: a return keeps its failure only
+    /// when putting the move back failed too. Its job's journal may still
+    /// say why ([`crate::refusal::put_back_in_journal`]).
     pub untold_since: Option<std::time::SystemTime>,
 }
 
@@ -323,36 +319,6 @@ pub(crate) fn blocking(records: &Records) -> Blocking {
             .ok();
     }
     said
-}
-
-/// Keep `why` in the job's record before anything moves back, so the
-/// record it becomes says why the move was put back ([`put_back`]). Only
-/// the `failure` field changes; the rest stays as it was last saved.
-fn keep_failure(records: &Records, why: &str) -> Result<(), String> {
-    let path = record(records, ACTIVE);
-    let bytes = regular_file::read(&path, MAX).map_err(|_| "cannot read migration record")?;
-    let mut job: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|_| "cannot decode migration record")?;
-    let fields = job
-        .as_object_mut()
-        .ok_or("migration record is not an object")?;
-    fields.insert("failure".into(), failure_text(why).into());
-    let bytes = serde_json::to_vec(&job).map_err(|_| "cannot encode migration record")?;
-    if bytes.len() as u64 > MAX {
-        return Err("migration record too large".into());
-    }
-    records::write_whole(&path, &bytes, 0o600)
-        .map_err(|_| "cannot persist migration failure".into())
-}
-
-/// `why` as a record keeps it: at most [`FAILURE_MOST`] bytes, cut at a
-/// character.
-fn failure_text(why: &str) -> String {
-    let mut end = why.len().min(FAILURE_MOST);
-    while !why.is_char_boundary(end) {
-        end -= 1;
-    }
-    why[..end].to_owned()
 }
 
 /// Whether a forward now follows a Body-only return. A reversal before the
@@ -595,25 +561,6 @@ impl Job {
         // Why a new unit exited while it started, if one did (#9961).
         super::exits::say(root, cut);
         finish(records, KEPT)
-    }
-
-    /// [`Job::undo`] for a forward that failed with `why`, kept at its
-    /// source first, before anything moves back, so the record a return
-    /// leaves says why ([`put_back`]; the PM on the project issue, 25 Dec).
-    /// Said only: a record that can't take it never holds the return.
-    fn put_back_failed(
-        &mut self,
-        root: &std::path::Path,
-        build: &Manifest,
-        records: &Records,
-        manager: &mut dyn Systemd,
-        why: &str,
-    ) -> Result<(), String> {
-        if let Err(error) = keep_failure(records, why) {
-            eprintln!("lamp-update: why the move failed is not kept: {error}");
-        }
-        self.failure = Some(failure_text(why));
-        self.undo(root, build, records, manager)
     }
 
     fn undo(
@@ -1072,7 +1019,7 @@ pub(super) fn forward(
         Err(why) if job.phase == Phase::Started => Err(format!(
             "migration kept after the new OS started; its record waits ({why})"
         )),
-        Err(why) => match job.put_back_failed(&config.root, &build, &records, manager, &why) {
+        Err(why) => match job.undo(&config.root, &build, &records, manager) {
             Ok(()) => Err(format!("migration failed ({why}), old product restored")),
             Err(failure) => Err(format!(
                 "migration failed ({why}), recovery incomplete ({failure}), preserve all store data and migration records"
@@ -1632,33 +1579,10 @@ mod tests {
                 prior.running
             );
             finish(&records, "migration-reversed.json").unwrap();
-            // Put back by the steps alone, as an older updater's job was:
-            // its record keeps no failure, so its journal is read for one.
+            // Put back by the steps alone: its record keeps no failure, so
+            // its journal is read for one.
             assert_eq!(put_back(&records), None);
             assert!(blocking(&records).untold_since.is_some());
-        } else if cut.is_some() {
-            // A forward that failed keeps why before anything moves back,
-            // and the record its return leaves says it by its fixed name;
-            // nothing else of the record changes.
-            let saved = regular_file::read(&record(&records, ACTIVE), MAX).unwrap();
-            let why = "installed unit changed: /etc/systemd/system/lamp-body-port.service";
-            prior
-                .put_back_failed(&root, &build, &records, &mut manager, why)
-                .unwrap();
-            assert_eq!(put_back(&records), Some("units_changed"));
-            let left: serde_json::Value = serde_json::from_slice(
-                &regular_file::read(&record(&records, "migration-reversed.json"), MAX).unwrap(),
-            )
-            .unwrap();
-            let mut was: serde_json::Value = serde_json::from_slice(&saved).unwrap();
-            was["failure"] = why.into();
-            assert_eq!(left["failure"], was["failure"]);
-            assert_eq!(left["phase"], was["phase"]);
-            assert_eq!(left["release"], was["release"]);
-            let said = blocking(&records);
-            assert_eq!(said.record, Some("reversed"));
-            assert_eq!(said.phase, Some(prior.phase.name()));
-            assert_eq!(said.untold_since, None);
         } else {
             prior.undo(&root, &build, &records, &mut manager).unwrap();
         }
@@ -2480,44 +2404,5 @@ mod tests {
             fs::remove_file(record(&records, file)).unwrap();
         }
         assert_eq!(blocking(&records).record, Some("held"));
-    }
-
-    /// The failure is kept in the job's record as its only change, at most
-    /// `FAILURE_MOST` bytes; a record that can't be read takes none and
-    /// is left as it was.
-    #[test]
-    fn a_failure_is_kept_in_the_record_and_nothing_else_changes() {
-        let tmp = tempfile::tempdir().unwrap();
-        let records = Records::new(tmp.path().to_owned());
-        let active = record(&records, ACTIVE);
-        assert!(keep_failure(&records, "x").is_err());
-        fs::write(
-            &active,
-            br#"{"phase":"Graph","release":"r","isolating":false}"#,
-        )
-        .unwrap();
-        keep_failure(&records, "no fresh product health").unwrap();
-        let kept: serde_json::Value = serde_json::from_slice(&fs::read(&active).unwrap()).unwrap();
-        assert_eq!(
-            kept,
-            serde_json::json!({
-                "phase": "Graph", "release": "r", "isolating": false,
-                "failure": "no fresh product health"
-            })
-        );
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            fs::metadata(&active).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-        finish(&records, "migration-reversed.json").unwrap();
-        assert_eq!(put_back(&records), Some("health_missing"));
-        // Long text is cut at a character, never mid-way through one.
-        let long = "é".repeat(FAILURE_MOST);
-        let cut = failure_text(&long);
-        assert!(cut.len() <= FAILURE_MOST && long.starts_with(&cut));
-        fs::write(&active, b"[1]").unwrap();
-        assert!(keep_failure(&records, "x").is_err());
-        assert_eq!(fs::read(&active).unwrap(), b"[1]");
     }
 }

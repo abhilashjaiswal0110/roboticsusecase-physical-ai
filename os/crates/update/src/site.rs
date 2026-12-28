@@ -6,9 +6,6 @@
 
 include!(concat!(env!("OUT_DIR"), "/literals.rs"));
 
-/// The most lines said for one text that two or more literals write alike.
-const MOST: usize = 3;
-
 /// A literal found in a text: its file and line, how many of its own bytes
 /// it matched, and the holes it left, as spans of the text.
 struct Found {
@@ -51,9 +48,9 @@ fn find(text: &str, parts: &[&str], opens: bool, closes: bool) -> Option<Found> 
 /// The line(s) of lamp-update's source that wrote `text`: of the literals
 /// whose fixed parts are all in it, the innermost (one in another's hole
 /// wins over that one, as a cause over the words around it), then the
-/// longest. Two or more alike are said together, `+` between, at most
-/// [`MOST`]. None when no literal of words (12 bytes or more, a space
-/// among them) matches.
+/// longest. Every line alike is said, `+` between, so the one that wrote
+/// it is always among them. None when no literal of words (a fixed part
+/// with a space inside it) matches.
 pub(crate) fn of(text: &str) -> Option<String> {
     let found: Vec<Found> = LITERALS
         .iter()
@@ -84,7 +81,6 @@ pub(crate) fn of(text: &str) -> Option<String> {
         .map(|found| format!("{}:{}", found.file, found.line))
         .collect();
     lines.dedup();
-    lines.truncate(MOST);
     Some(lines.join("+"))
 }
 

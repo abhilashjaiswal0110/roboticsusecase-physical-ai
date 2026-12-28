@@ -354,7 +354,7 @@ const PUT_BACK_CLOSES: &str = "), old product restored";
 /// line in `journal` (`journalctl -o json` lines, of [`crate::migration::
 /// job::JOB_UNIT`] only), by the same names as [`put_back`]; `unknown`
 /// when no line of the job says so. For a `migration-reversed.json` from
-/// an updater that did not keep the failure. The line's text never leaves
+/// a return that keeps no failure. The line's text never leaves
 /// here: only its name.
 pub(crate) fn put_back_in_journal(journal: &str) -> &'static str {
     journal

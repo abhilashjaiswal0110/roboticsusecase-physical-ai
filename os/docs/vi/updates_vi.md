@@ -239,10 +239,10 @@ lần thử bị hoãn mang thêm các thông tin đó sau tên bước, dạng 
 | Tên | Cho biết |
 |---|---|
 | `detail` | điều gì chặn lần thử ([các tên](#vì-sao-một-lượt-cập-nhật-bị-từ-chối)) |
-| `at` | nơi trong mã nguồn của lamp-update đã viết ra văn bản lý do từ chối: `crates/update/src/<file>.rs:<line>`; cùng với `build` của báo cáo, đó là đúng một dòng của một commit. `build.rs` đối chiếu với mọi chuỗi ký tự trong mã nguồn của chính lamp-update (`src/site.rs`): chuỗi có đủ các từ trong văn bản, ưu tiên nguyên nhân hơn lời bao quanh nó, rồi chuỗi dài nhất; hai dòng trở lên viết giống nhau thì báo cùng lúc, cách nhau bằng `+`, tối đa ba. Bỏ qua khi không chuỗi nào khớp. Không bao giờ gửi văn bản |
+| `at` | nơi trong mã nguồn của lamp-update đã viết ra văn bản lý do từ chối: `crates/update/src/<file>.rs:<line>`; cùng với `build` của báo cáo, đó là đúng một dòng của một commit. `build.rs` đối chiếu với mọi chuỗi ký tự trong mã nguồn của chính lamp-update (`src/site.rs`): chuỗi có đủ các từ trong văn bản, ưu tiên nguyên nhân hơn lời bao quanh nó, rồi chuỗi dài nhất; mọi dòng viết giống nhau đều được báo, cách nhau bằng `+`, nên dòng đã viết ra nó luôn nằm trong đó. Bỏ qua khi không chuỗi nào khớp. Không bao giờ gửi văn bản |
 | `unit` | dịch vụ đầu tiên của sản phẩm mà lý do trong nhật ký nhắc tới, nếu có |
 | `run` | mục trong `/run` mà lý do `runtime_path` nói tới, nếu có |
-| `before` | vì sao lần chuyển trước bị trả về, dùng cùng các tên như `detail`: chỉ khi `migration-reversed.json` có ghi lỗi và không phải do người dùng tự trả về. Chỉ tác vụ do trình cập nhật có `switch::Job::put_back_failed` chạy mới ghi lỗi vào bản ghi của nó, trước khi trả về; lần trả về do tác vụ cũ hơn thực hiện không có lỗi ghi lại, nên trường này bị bỏ qua và `journal` có thể cho biết lý do thay thế |
+| `before` | vì sao lần chuyển trước bị trả về, dùng cùng các tên như `detail`: chỉ khi `migration-reversed.json` có ghi lỗi và không phải do người dùng tự trả về. Lần trả về chỉ ghi lại lỗi khi chính việc trả về cũng thất bại; nếu không, trường này bị bỏ qua và `journal` có thể cho biết lý do thay thế |
 | `before_at` | dòng đã viết ra lỗi mà `before` gọi tên, tìm theo cách giống `at`, trong mã nguồn của bản dựng này: bản ghi do trình cập nhật cũ hơn để lại có thể chỉ tới một dòng đã dời chỗ |
 | `record` | khi `detail=migration_blocked`, bản ghi đang chặn: bản đầu tiên có mặt trong `kept` (`migration-kept.json`), `self` (`self.json`, đang chờ chuyển trình cập nhật) và `reversed` (`migration-reversed.json`), theo thứ tự lần thử đọc chúng, sau đó là `held` (`migration-held.json`) |
 | `phase` | khi `record=reversed`, bước của tác vụ lúc bị trả về: `programs`, `parking` (cả hai trước hàng rào: thử lại sau 6 giờ), `stopping`, `graph`, `settings`, `switch`, `started`, hoặc `unknown` nếu không đọc được bản ghi |
@@ -257,7 +257,7 @@ và mục do chính sản phẩm liệt kê, và mã băm, không bao giờ báo
 ứng dụng hay nội dung lý do. Bên đọc lấy tên bước đến dấu `;` đầu tiên, và bỏ
 qua tên nó không biết: các tên trước `updater` được thêm theo thứ tự này, nên
 bên đọc lấy mỗi thông tin theo tên, không theo vị trí. Ví dụ, đèn có lần
-chuyển bị tác vụ cũ trả về sau hàng rào báo
+chuyển bị trả về sau hàng rào báo
 `checking;detail=migration_blocked;at=crates/update/src/migration/job/automatic.rs:203;record=reversed;phase=graph;journal=health_missing;updater=…`. Cảnh
 báo cập nhật của 21233 chỉ biết các tên bước đứng một mình, nên cảnh báo cho
 lần thử này không có mã. `reason` của đèn đã đổi tên vẫn chỉ là tên bước.

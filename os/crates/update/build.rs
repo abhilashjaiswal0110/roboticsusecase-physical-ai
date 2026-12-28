@@ -238,11 +238,11 @@ fn main() {
             .replace('\\', "/");
         for (line, text) in literals(before_tests(&source)) {
             let (parts, opens, closes) = cut(&text);
-            let fixed: usize = parts.iter().map(String::len).sum();
-            // Words, as a refusal is, and long enough to tell one line from
-            // another: not a name, a path or a key, which a refusal may
-            // carry as its value.
-            if fixed >= 12 && parts.iter().any(|part| part.trim().contains(' ')) {
+            // Words, as a refusal is: a fixed part with a space inside it,
+            // not a name, a path or a key, which a refusal may carry as its
+            // value. Of those that match, the innermost then the longest
+            // wins (`src/site.rs`).
+            if parts.iter().any(|part| part.trim().contains(' ')) {
                 all.push(Literal {
                     file: format!("crates/update/{relative}"),
                     line,

@@ -5128,10 +5128,10 @@ try's `reason` also carries them after the step, as `;name=value`
 | Name | What it says |
 |---|---|
 | `detail` | what stopped the try ([the names](#why-a-round-was-refused)) |
-| `at` | where in lamp-update's source the refusal's text was written: `crates/update/src/<file>.rs:<line>`, with the report's build one line of one commit. Matched against every string literal of lamp-update's own source by `build.rs` (`src/site.rs`): the literal whose words are all in the text, a cause before the words wrapped around it, then the longest; two or more lines that write it alike are said together, `+` between, at most three. Left out when no literal matches. Never the text |
+| `at` | where in lamp-update's source the refusal's text was written: `crates/update/src/<file>.rs:<line>`, with the report's build one line of one commit. Matched against every string literal of lamp-update's own source by `build.rs` (`src/site.rs`): the literal whose words are all in the text, a cause before the words wrapped around it, then the longest; every line that writes it alike is said, `+` between, so the one that wrote it is always among them. Left out when no literal matches. Never the text |
 | `unit` | the first of the product's own units the journal's reason names, if any |
 | `run` | the entry of `/run` that a `runtime_path` stop is about, if it names one |
-| `before` | why the last move was put back, by the same names as `detail`: only with a `migration-reversed.json` that keeps a failure and was not the person's own return. Only a job run by an updater with `switch::Job::put_back_failed` keeps its failure in its record, before anything moves back; a return an older job made keeps none, so this is left out for it, and `journal` may say why instead |
+| `before` | why the last move was put back, by the same names as `detail`: only with a `migration-reversed.json` that keeps a failure and was not the person's own return. A return keeps its failure only when putting the move back failed too; otherwise this is left out, and `journal` may say why instead |
 | `before_at` | the line that wrote the failure `before` names, found the same way as `at`, in this build's source: a record kept by an older updater may name a line that has moved since |
 | `record` | with `detail=migration_blocked`, the record that blocks: the first there of `kept` (`migration-kept.json`), `self` (`self.json`, an updater switch pending) and `reversed` (`migration-reversed.json`), in the order the try reads them, then `held` (`migration-held.json`) |
 | `phase` | with `record=reversed`, the job's step it was put back from: `programs`, `parking` (both before the fence: tried again after 6 h), `stopping`, `graph`, `settings`, `switch`, `started`, or `unknown` for a record that can't be read |
@@ -5146,7 +5146,7 @@ the product itself lists, and the hash are said, never an app's unit or the
 reason's text. A reader takes the step up to the first `;`, and a name it
 does not know is left alone: the names above `updater` came in this order,
 so a reader takes each by its name, never by its place. For example, a lamp
-whose move was put back after the fence by an older job says
+whose move was put back after the fence says
 `checking;detail=migration_blocked;at=crates/update/src/migration/job/automatic.rs:203;record=reversed;phase=graph;journal=health_missing;updater=…`. 21233's update
 alert knows only the bare step names, so its alert for such a try has no
 code. A renamed lamp's `reason` stays a bare name. A lamp on the old product
