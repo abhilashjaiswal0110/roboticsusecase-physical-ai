@@ -1210,7 +1210,9 @@ sửa. Các điểm chạm trên đầu được thay khi có điểm nằm trê
 12 V): điểm chạm duy nhất của v2, Touch 2 trên đường 98, mức thấp khi chạm, nhận
 tên của điểm đầu tiên nên `controls.json` vẫn gọi đúng tên, còn hiệu chỉnh đo
 trên các đường của v1 thì bỏ. Mọi mục khác được giữ. Bo mạch v1, bo mạch không xác định được hoặc không có thì không đổi
-gì; bo mạch không xác định được sẽ được hỏi lại ở bản dựng sau. Nếu bản cập
+gì; bo mạch không xác định được sẽ được hỏi lại ở bản dựng sau. Nhật ký ghi
+`wired PATH for HAT v2, which its board says it is: …`. Tệp đã nối lại không được
+ghi vào bản ghi, nên từ đó nó là tệp của riêng máy và bản dựng sau để yên nó. Nếu bản cập
 nhật bị hoàn tác, tệp cũ trở lại, nên công tắc lại bị đọc ngược cho đến khi
 một bản dựng được giữ. Việc bật tiếng ampli không nằm trong thay đổi này, nhưng
 đường 37 đã được nhả cho chương trình làm việc đó.
