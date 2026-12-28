@@ -961,7 +961,7 @@ fn read_failure_reserves_a_gap_and_sequence_exhaustion_still_drops_the_handle() 
 #[test]
 fn a_permission_that_ran_out_is_nobodys_wish() {
     let mut gate = LeaseGate::new(CLOCK.into());
-    gate.observe(&envelope(lease(1, START, true)), START, START / 1_000)
+    gate.observe(&envelope(lease(1, START, true)), START, 10_000)
         .unwrap();
     let later = START + 200_000;
     assert!(gate.permit(later).unwrap().is_none());
@@ -980,7 +980,7 @@ fn not_permitted_takes_somebodys_word() {
         let mut lease = lease(1, START, permitted);
         lease.physical_muted = physical_muted;
         lease.observed_us = if physical_muted.is_some() { START } else { 0 };
-        let _ = gate.observe(&envelope(lease), START, START / 1_000);
+        let _ = gate.observe(&envelope(lease), START, 10_000);
         gate.word()
     };
     let words = |word, at| health_words(false, false, word, at);
