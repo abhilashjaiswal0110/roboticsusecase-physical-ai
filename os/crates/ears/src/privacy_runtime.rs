@@ -855,6 +855,17 @@ pub(super) fn run(arguments: &Arguments) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// The capture thread takes nothing while the chip opens: what Voice
+    /// renews meanwhile must fit, or the full queue takes the permission away.
+    #[test]
+    fn the_queue_holds_what_is_renewed_while_a_slow_chip_opens() {
+        let (opening_us, renewed_every_us) = (200_000, 20_000);
+        let (sender, _capture) = std::sync::mpsc::sync_channel(super::CAPACITY);
+        for renewal in 0..opening_us / renewed_every_us {
+            assert!(sender.try_send(renewal).is_ok(), "full at {renewal}");
+        }
+    }
+
     use super::*;
 
     /// No classifier on any route but `on` and `no-slide`: no thread, no
