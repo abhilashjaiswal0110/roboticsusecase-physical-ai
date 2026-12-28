@@ -98,6 +98,15 @@ impl PublicationGate {
     }
 }
 
+/// What a word that waited said, beside the permission itself.
+pub struct Waited {
+    /// It shut, or speaks for another worker or microphone than the word
+    /// before it.
+    pub shut: bool,
+    /// The permission before it had run out when it was published.
+    pub lapsed: bool,
+}
+
 pub struct LeaseGate {
     clock: String,
     lineage: Option<Lineage>,
@@ -107,6 +116,8 @@ pub struct LeaseGate {
     observed_us: u64,
     last_now: u64,
     until_us: u64,
+    /// Where the last permission ran to, kept past its closing.
+    granted_until_us: u64,
     epoch: u64,
     exhausted: bool,
     /// The Voice worker session that has reported a muted switch. Voice ends
@@ -125,6 +136,7 @@ impl LeaseGate {
             observed_us: 0,
             last_now: 0,
             until_us: 0,
+            granted_until_us: 0,
             epoch: 0,
             exhausted: false,
             muted_session: None,
@@ -178,14 +190,17 @@ impl LeaseGate {
 
     /// A word that waited while the device opened: judged as of the moment it
     /// was published, so that an old yes keeps its number's place and grants
-    /// nothing that lasts, and an old shut shuts. True if it shut, or speaks
-    /// for another worker or microphone than the word before it.
-    pub fn observe_waited(&mut self, message: &Message, now: u64) -> io::Result<bool> {
+    /// nothing that lasts, and an old shut shuts.
+    pub fn observe_waited(&mut self, message: &Message, now: u64) -> io::Result<Waited> {
         let before = self.lineage.clone();
+        let lapsed = message.header.at_us >= self.granted_until_us;
         let published = (message.header.at_us.min(now), message.header.at_unix_ms);
         let result = self.observe_at(message, now, published);
         match result {
-            Ok(permitted) => Ok(!permitted || before != self.lineage),
+            Ok(permitted) => Ok(Waited {
+                shut: !permitted || before != self.lineage,
+                lapsed,
+            }),
             Err(error) => {
                 self.close();
                 Err(error)
@@ -277,6 +292,7 @@ impl LeaseGate {
             self.until_us = lease
                 .expires_at_us
                 .min(lease.observed_us.saturating_add(FRESH_US));
+            self.granted_until_us = self.until_us;
         } else {
             self.close();
         }
@@ -461,35 +477,46 @@ impl<D: Capture> CaptureOwner<D> {
                 self.invalidate()?;
                 return Ok(None);
             }
-            // A device can take longer to open than a permission lasts (some
-            // 200 ms on a HAT v2): what was said meanwhile is taken in here.
-            let mut shut = false;
-            while let Some(message) = waiting() {
-                match self.gate.observe_waited(&message, now()) {
-                    Ok(said) => shut |= said,
-                    Err(_) => {
+            // A device can take longer to open, or to start, than a permission
+            // lasts (some 200 ms on a HAT v2): what was said meanwhile is taken
+            // in behind the one and again behind the other.
+            for started in [false, true] {
+                let mut shut = false;
+                while let Some(message) = waiting() {
+                    match self.gate.observe_waited(&message, now()) {
+                        // Once it records, a permission that ran out before
+                        // the next word counts as a shut.
+                        Ok(said) => shut |= said.shut || started && said.lapsed,
+                        Err(_) => {
+                            self.invalidate()?;
+                            return Ok(None);
+                        }
+                    }
+                }
+                if shut {
+                    // Not one block from an opening a shut fell into.
+                    self.close_handle()?;
+                    return Ok(None);
+                }
+                // The words above may have ended the era this handle was opened
+                // in: it lives on only under a permission that is fresh now.
+                if let Some(fresh) = self.gate.permit(now())? {
+                    self.handle_epoch = fresh.epoch;
+                }
+                let Some(fresh) = self.maintain(now())? else {
+                    return Ok(None);
+                };
+                permit = fresh;
+                if !started {
+                    if !current() {
                         self.invalidate()?;
                         return Ok(None);
                     }
+                    if let Err(error) = self.handle.as_mut().expect("just opened").start() {
+                        self.close_handle()?;
+                        return Err(error);
+                    }
                 }
-            }
-            if shut {
-                // Not one block from an opening a shut fell into.
-                self.close_handle()?;
-                return Ok(None);
-            }
-            // The words above may have ended the era this handle was opened
-            // in: it lives on only under a permission that is fresh now.
-            if let Some(fresh) = self.gate.permit(now())? {
-                self.handle_epoch = fresh.epoch;
-            }
-            let Some(current) = self.maintain(now())? else {
-                return Ok(None);
-            };
-            permit = current;
-            if let Err(error) = self.handle.as_mut().expect("just opened").start() {
-                self.close_handle()?;
-                return Err(error);
             }
         }
         if self.filled == 0 {
