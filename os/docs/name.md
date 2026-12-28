@@ -223,7 +223,8 @@ same sums as the model's on that window.
 
 **Woken grids (historical comparison, #694).** Offline `pai-name check`
 and the replay example still accept `--wake` to reproduce older scores.
-The live process does not accept it. The measurements below predate
+The live process does not accept it. With `--wake` the whole model runs on
+every grid (`embedding=whole(woken grids)`). The measurements below predate
 the change. On-device load and latency need checking under concurrent
 voice activity.
 
