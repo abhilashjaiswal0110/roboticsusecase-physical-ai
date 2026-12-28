@@ -117,18 +117,30 @@ the old partial block, quiet history or pending sudden-sound observation.
 
 The microphone owner holds one ALSA handle and at most one 320-sample partial
 block. Reads are nonblocking. It checks permission before open, after open, after
-each read and on a 2 ms owner tick even while sound is absent. It discards driver
+each read and on a 2 ms owner tick even while sound is absent. Opening or
+starting a device can take longer than a permission lasts (some 200 ms reported
+on a HAT v2), so the device records only from a start of its own, in this order:
+open; take in what Voice said meanwhile; start, only under a permission that is
+fresh then; take in what was said during the start; read. An old permission
+grants nothing. A shut, however old, or another worker or microphone generation
+drops that opening before a read, as does a permission that ran out before the
+next word during the start. The owner discards driver
 buffers and drops the actual handle on closure, including when discard reports
 an error; it does not merely stop publishing levels. This closes software capture,
 not microphone electrical power. Device setup and driver calls still need native
 latency qualification; a late return is checked before any sound is used.
 
-One separate Bus pump performs filesystem/socket I/O. Input and metadata-output
-queues each hold at most 16 items, drained at most 16 per tick. PCM never enters
+One separate Bus pump performs filesystem/socket I/O. The input queue holds at
+most 64 words and the metadata-output queue at most 16 items; each is drained at
+most 16 per tick, except that behind an open and a start every waiting word is
+taken. PCM never enters
 these queues; the optional PCM handoff below uses a separate single slot. Input loss, queue overflow, source restart and failed pump work
 fence queued output. The original lease is checked again immediately before each
 level/sudden publication; later heartbeats cannot extend queued metadata's lease.
-A blocked Bus operation cannot prevent the independent capture owner expiring
+The 64 words are 640 ms at one every 10 ms: a device that takes longer to open,
+or to start, fills the queue, permission is withdrawn and it is not heard. A shut
+during an opening costs a second opening, and a stalled capture thread can have
+64 words waiting before the full queue closes it. A blocked Bus operation cannot prevent the independent capture owner expiring
 and closing its handle. A publication already inside a Bus syscall cannot be
 retracted and may arrive after the lease expires. Level/sudden metadata retains
 its original observation timestamp; these existing topic types do not carry a
