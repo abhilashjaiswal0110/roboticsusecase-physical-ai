@@ -12,6 +12,7 @@ struct Found {
     file: &'static str,
     line: u32,
     fixed: usize,
+    opens: bool,
     span: (usize, usize),
     holes: Vec<(usize, usize)>,
 }
@@ -40,15 +41,17 @@ fn find(text: &str, parts: &[&str], opens: bool, closes: bool) -> Option<Found> 
         file: "",
         line: 0,
         fixed: parts.iter().map(|part| part.len()).sum(),
+        opens,
         span: (places.first()?.0, at),
         holes,
     })
 }
 
 /// The line(s) of lamp-update's source that wrote `text`: of the literals
-/// whose fixed parts are all in it, the innermost (one in another's hole
-/// wins over that one, as a cause over the words around it), then the
-/// longest. Every line alike is said, `+` between, so the one that wrote
+/// whose fixed parts are all in it, the innermost (one that begins another's
+/// hole wins over that one, as a cause over the words around it; one only
+/// further inside, as a part of words lamp-update did not write, does not),
+/// then the longest. Every line alike is said, `+` between, so the one that wrote
 /// it is always among them. None when no literal of words (a fixed part
 /// with a space inside it) matches.
 pub(crate) fn of(text: &str) -> Option<String> {
@@ -66,11 +69,11 @@ pub(crate) fn of(text: &str) -> Option<String> {
         .iter()
         .filter(|outer| {
             !found.iter().any(|other| {
-                outer
-                    .holes
-                    .iter()
-                    .any(|hole| hole.0 <= other.span.0 && other.span.1 <= hole.1)
-                    && other.span != outer.span
+                outer.holes.iter().any(|hole| {
+                    hole.0 <= other.span.0
+                        && other.span.1 <= hole.1
+                        && (other.span.0 == hole.0 || other.opens)
+                }) && other.span != outer.span
             })
         })
         .collect();
@@ -124,6 +127,20 @@ mod tests {
             at,
             line_of("migration/host/mod.rs", "\"installed unit changed\"")
         );
+        // systemd's own words, wrapped: the line that wrote the refusal is
+        // said, never one that only reads such words (`contains`,
+        // `strip_suffix`).
+        let wrapper = line_of(
+            "migration/job/switch.rs",
+            "\"migration failed ({why}), old product restored\"",
+        );
+        for systemd in [
+            "Unit lamp-voice.service not loaded.",
+            "Unit lamp-voice.service is masked.",
+        ] {
+            let wrapped = format!("migration failed ({systemd}), old product restored");
+            assert_eq!(of(&wrapped).as_deref(), Some(wrapper.as_str()), "{systemd}");
+        }
         // A path in the text is no part of what is said.
         let text = "/etc/lampOS/s3cret.toml: Permission denied (os error 13)";
         assert!(of(text).is_none_or(|at| !at.contains("s3cret")));
@@ -136,6 +153,31 @@ mod tests {
         // No literal of lamp-update's: nothing.
         assert_eq!(of("Alice's HomeWiFi-5G password s3cret"), None);
         assert_eq!(of(""), None);
+    }
+
+    #[test]
+    fn each_hatv2_hold_is_its_own_line() {
+        // hatv2_hold's four reasons, each its own line: the one that says it.
+        let job = |text: &str, needle: &str| {
+            assert_eq!(
+                of(text).as_deref(),
+                Some(line_of("migration/job.rs", needle).as_str()),
+                "{text}"
+            );
+        };
+        job(
+            "HAT v2 reset kit present; rename held for its handoff",
+            "const HATV2_HELD",
+        );
+        job(
+            "HAT v2 board whose pins read v1's slide; rename held",
+            "const HATV2_SLIDE_HELD",
+        );
+        job(
+            "early HAT v2 lamp with neither the ReSpeaker Lite nor the Basic DAC; rename held",
+            "\"early HAT v2 lamp with neither",
+        );
+        job("HAT v2 board; rename held", "const HATV2_BOARD_HELD");
     }
 
     #[test]

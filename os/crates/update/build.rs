@@ -55,7 +55,8 @@ fn before_tests(source: &str) -> &str {
     source
 }
 
-/// The string literals of `source`, decoded, with their first lines.
+/// The string literals of `source`, decoded, with their first lines, less
+/// those that only read a text ([`reads`]).
 fn literals(source: &str) -> Vec<(u32, String)> {
     let bytes: Vec<char> = source.chars().collect();
     let mut found = Vec::new();
@@ -118,7 +119,9 @@ fn literals(source: &str) -> Vec<(u32, String)> {
                 text.push(bytes[j]);
                 j += 1;
             }
-            found.push((start, text));
+            if !reads(&bytes, i, j + 1 + hashes) {
+                found.push((start, text));
+            }
             i = j + 1 + hashes;
         } else if c == '"' {
             let start = line;
@@ -174,13 +177,152 @@ fn literals(source: &str) -> Vec<(u32, String)> {
                 }
                 j += 1;
             }
-            found.push((start, text));
+            if !reads(&bytes, i, j + 1) {
+                found.push((start, text));
+            }
             i = j + 1;
         } else {
             i += 1;
         }
     }
     found
+}
+
+/// Whether the literal at `chars[start..end]` only reads a text another
+/// wrote, as systemd's or the kernel's words: what is looked for in it
+/// (`contains`, `strip_prefix`, `strip_suffix`, `starts_with`,
+/// `ends_with`, `find`, `rfind`, `split_once`, `rsplit_once`, `replace`'s
+/// first, also through a `format!` there), what it is compared to (`==`, `!=`), or a pattern
+/// (a `match` arm, `matches!`). Such a line never wrote the text, so it is
+/// never said as where a refusal came from.
+fn reads(chars: &[char], start: usize, end: usize) -> bool {
+    // Its own line and the one before it (a call's arguments may start on
+    // the next line), and its own line and the one after it.
+    let newline = |&at: &usize| chars[at] == '\n';
+    let from = (0..start)
+        .rev()
+        .filter(newline)
+        .nth(1)
+        .map_or(0, |at| at + 1);
+    let to = (end..chars.len())
+        .filter(newline)
+        .nth(1)
+        .unwrap_or(chars.len());
+    let before: String = chars[from..start].iter().collect();
+    let mut before = before.trim_end();
+    // `format!(` and `&` between the call and the literal.
+    loop {
+        let trimmed = before
+            .strip_suffix('&')
+            .or_else(|| before.strip_suffix("format!("))
+            .map(str::trim_end);
+        match trimmed {
+            Some(rest) => before = rest,
+            None => break,
+        }
+    }
+    let called = [
+        ".contains(",
+        ".strip_prefix(",
+        ".strip_suffix(",
+        ".starts_with(",
+        ".ends_with(",
+        ".find(",
+        ".rfind(",
+        ".split_once(",
+        ".rsplit_once(",
+        ".replace(",
+    ];
+    // Compared inside a value made for it: `== Some("…")`, `!= Keep("…")`.
+    let made = before
+        .strip_suffix('(')
+        .map(|rest| rest.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == ':'))
+        .map(str::trim_end);
+    if called.iter().any(|call| before.ends_with(call))
+        || before.ends_with("==")
+        || before.ends_with("!=")
+        || made.is_some_and(|rest| rest.ends_with("==") || rest.ends_with("!="))
+        || before.ends_with("matches!(")
+    {
+        return true;
+    }
+    // A pattern among others, or `matches!(x, "…")`.
+    // Not a closure's `|why| "…"`: the alternative after another pattern.
+    let alternative = before
+        .strip_suffix('|')
+        .filter(|rest| !rest.ends_with('|'))
+        .map(str::trim_end)
+        .is_some_and(|rest| rest.ends_with('"') || rest.ends_with(')'));
+    if alternative
+        || before.rsplit_once("matches!(").is_some_and(|(_, inside)| {
+            !inside.contains(')') && !inside.contains(';') && inside.contains(',')
+        })
+    {
+        return true;
+    }
+    let after: String = chars[end.min(to)..to].iter().collect();
+    let after = after.trim_start();
+    // Compared, or the pattern of an arm: `"…" =>`, `"…" |`, `Some("…") =>`.
+    // Also a tuple's first: `Some(("…", _)) =>`.
+    let mut after = after.trim_start_matches(|c: char| c == ')' || c.is_whitespace());
+    while let Some(rest) = after.strip_prefix(", _") {
+        after = rest.trim_start_matches(|c: char| c == ')' || c.is_whitespace());
+    }
+    after.starts_with("==")
+        || after.starts_with("!=")
+        || after.starts_with("=>")
+        || (after.starts_with('|') && !after.starts_with("||"))
+}
+
+/// The name of the `const` whose value is the literal on `line`, if it is
+/// one: on that line, or the one before it.
+fn const_of<'a>(lines: &[&'a str], line: u32) -> Option<&'a str> {
+    let at = usize::try_from(line).ok()?.checked_sub(1)?;
+    [Some(at), at.checked_sub(1)]
+        .into_iter()
+        .flatten()
+        .filter_map(|at| lines.get(at))
+        .find_map(|line| {
+            let rest = line.split_once("const ")?.1;
+            let name = rest.split_once(':')?.0.trim();
+            (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'))
+                .then_some(name)
+        })
+}
+
+/// Whether every use of the `const` `name` only reads a text ([`reads`]):
+/// at least one use, none that says it (`{name}` in a text, `.into()`,
+/// returned …). Its length alone is no use.
+fn only_read(name: &str, sources: &[(std::path::PathBuf, String)], codes: &[Vec<char>]) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut used = false;
+    for ((_, source), code) in sources.iter().zip(codes) {
+        for (at, _) in source.match_indices(name) {
+            let end_at = at + name.len();
+            if source[..at].chars().next_back().is_some_and(ident)
+                || source[end_at..].chars().next().is_some_and(ident)
+            {
+                continue;
+            }
+            let line = &source[source[..at].rfind('\n').map_or(0, |line| line + 1)..at];
+            if line.trim_start().starts_with("//")
+                || line.trim_end().ends_with("const")
+                || source[end_at..].starts_with(".len()")
+            {
+                continue;
+            }
+            let end = source[..end_at].chars().count();
+            let mut start = end - name.chars().count();
+            while start > 0 && (ident(code[start - 1]) || code[start - 1] == ':') {
+                start -= 1;
+            }
+            if !reads(code, start, end) {
+                return false;
+            }
+            used = true;
+        }
+    }
+    used
 }
 
 /// `text` cut at its `{…}` holes, `{{` and `}}` as braces.
@@ -226,17 +368,29 @@ fn main() {
     let mut files = Vec::new();
     walk(&src, &mut files);
     files.sort();
+    let sources: Vec<(std::path::PathBuf, String)> = files
+        .into_iter()
+        .filter_map(|path| {
+            let source = fs::read_to_string(&path).ok()?;
+            Some((path, before_tests(&source).to_owned()))
+        })
+        .collect();
+    let codes: Vec<Vec<char>> = sources
+        .iter()
+        .map(|(_, source)| source.chars().collect())
+        .collect();
     let mut all = Vec::new();
-    for path in files {
-        let Ok(source) = fs::read_to_string(&path) else {
-            continue;
-        };
+    for (path, source) in &sources {
         let relative = path
             .strip_prefix(&manifest)
             .expect("under the crate")
             .to_string_lossy()
             .replace('\\', "/");
-        for (line, text) in literals(before_tests(&source)) {
+        let lines: Vec<&str> = source.lines().collect();
+        for (line, text) in literals(source) {
+            if const_of(&lines, line).is_some_and(|name| only_read(name, &sources, &codes)) {
+                continue;
+            }
             let (parts, opens, closes) = cut(&text);
             // Words, as a refusal is: a fixed part with a space inside it,
             // not a name, a path or a key, which a refusal may carry as its
