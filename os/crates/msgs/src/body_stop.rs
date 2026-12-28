@@ -3,10 +3,23 @@
 //! (`pai-cloud`'s `reports::crash_body`) for it. A fixed list, so no text of
 //! the body's reaches a report (`docs/body.md`, "Why it stopped").
 
+/// The steps of making the servo port ready (`linux::Owner::prepare`), by
+/// the name the step it stopped at has. [`STOPS`] opens with them.
+pub const PORT_STEPS: &[&str] = &[
+    "preflight",
+    "pre_open_lock",
+    "tty_open",
+    "tty_identity",
+    "tty_exclusive",
+    "prior_termios",
+    "configure_termios",
+    "discard_waiting_input",
+];
+
 /// Why `pai-body` stopped.
-pub const STOPS: [&str; 64] = [
+pub const STOPS: &[&str] = &[
     // The servo port could not be made ready, by the step it stopped at
-    // (`linux::Owner::prepare`).
+    // ([`PORT_STEPS`]).
     "preflight",
     "pre_open_lock",
     "tty_open",
@@ -92,7 +105,8 @@ mod tests {
 
     #[test]
     fn each_name_is_once_and_a_plain_token() {
-        for name in STOPS {
+        assert!(STOPS.starts_with(PORT_STEPS));
+        for &name in STOPS {
             assert_eq!(
                 STOPS.iter().filter(|other| **other == name).count(),
                 1,

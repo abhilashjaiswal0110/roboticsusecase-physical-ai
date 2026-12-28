@@ -192,8 +192,9 @@ pub const VOICE_WAIT: Duration = Duration::from_secs(60);
 /// The most crash reports in an hour and in a day, across every unit.
 pub const CRASHES_PER_HOUR: usize = 12;
 pub const CRASHES_PER_DAY: usize = 50;
-/// The most one report may be, in bytes.
-pub const MOST_BYTES: usize = 4_096;
+/// The most one report may be, in bytes: the one bound a unit's stop note
+/// is held to as well, so both sides read it from there.
+pub const MOST_BYTES: usize = pai_ipc::stop_note::MOST_BYTES;
 /// The most parts one health report names; the rest are counted.
 pub const MOST_PARTS: usize = 32;
 /// The queue's bounds: reports, bytes and age.
@@ -535,16 +536,11 @@ pub struct StopNote {
     pub at: Option<String>,
 }
 
-/// Where a unit panicked: `file` and `line`, and up to
-/// [`pai_ipc::stop_note::MOST_FRAMES`] of its own frames, each `<file>:<line>`;
-/// `main_thread`, whether it was the process's main thread.
+/// Where a unit panicked: `file` and `line`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Panic {
     pub file: Option<&'static str>,
     pub line: Option<u32>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub frames: Vec<String>,
-    pub main_thread: Option<bool>,
 }
 
 fn said(line: SourceLine) -> String {
@@ -569,14 +565,6 @@ fn from_note(note: Option<&pai_ipc::stop_note::Note>) -> (Option<Panic>, Option<
             Some(Panic {
                 file: at.map(|at| at.file),
                 line: at.map(|at| at.line),
-                frames: note
-                    .frames
-                    .iter()
-                    .filter_map(SourceLine::of)
-                    .map(said)
-                    .take(pai_ipc::stop_note::MOST_FRAMES)
-                    .collect(),
-                main_thread: note.main_thread,
             }),
             None,
         ),
@@ -3862,7 +3850,7 @@ pub(crate) mod tests {
         assert_eq!((body.stop.as_ref(), body.panic.as_ref()), (None, None));
         assert!(!serde_json::to_string(&body).unwrap().contains("stop"));
         // A unit's own note: why, by the list, and the line, by this
-        // build's own files; a panic's place and frames the same way.
+        // build's own files; a panic's place the same way.
         let line = |file: &str, line| pai_ipc::stop_note::Line {
             file: file.into(),
             line,
@@ -3874,8 +3862,6 @@ pub(crate) mod tests {
         stopped.stop = Some(pai_ipc::stop_note::Note {
             kind: "first_read_timeout".into(),
             at: Some(line("crates/body/src/body.rs", 6168)),
-            frames: vec![],
-            main_thread: None,
             pid: 9,
         });
         let crash = crash_body(&stopped, None).unwrap();
@@ -3887,12 +3873,6 @@ pub(crate) mod tests {
         stopped.stop = Some(pai_ipc::stop_note::Note {
             kind: "panic".into(),
             at: Some(line("crates/voice/src/main.rs", 40)),
-            frames: vec![
-                line("crates/voice/src/main.rs", 40),
-                line("library/core/src/option.rs", 2),
-                line("crates/voice/src/lib.rs", 7),
-            ],
-            main_thread: Some(false),
             pid: 9,
         });
         stopped.unit = "pai-voice.service".into();
@@ -3901,11 +3881,7 @@ pub(crate) mod tests {
         let sent = serde_json::to_value(&crash).unwrap();
         assert_eq!(
             sent["panic"],
-            json!({
-                "file": "crates/voice/src/main.rs", "line": 40,
-                "frames": ["crates/voice/src/main.rs:40", "crates/voice/src/lib.rs:7"],
-                "main_thread": false
-            })
+            json!({"file": "crates/voice/src/main.rs", "line": 40})
         );
         assert!(sent.get("stop").is_none());
         // The same panic's note, still in the folder of a run that lived
@@ -3932,8 +3908,6 @@ pub(crate) mod tests {
         body_stop.stop = Some(pai_ipc::stop_note::Note {
             kind: "first_read_timeout".into(),
             at: Some(line("crates/body/src/body.rs", 6168)),
-            frames: vec![],
-            main_thread: None,
             pid: 9,
         });
         let crash = crash_body(&body_stop, None).unwrap();
@@ -3943,8 +3917,6 @@ pub(crate) mod tests {
         stopped.stop = Some(pai_ipc::stop_note::Note {
             kind: "tty_open".into(),
             at: Some(line("crates/body/src/linux.rs", 0)),
-            frames: vec![],
-            main_thread: None,
             pid: 9,
         });
         assert_eq!(
@@ -3997,28 +3969,20 @@ pub(crate) mod tests {
             file: file.into(),
             line,
         };
-        for (kind, at, frames) in [
+        for (kind, at) in [
             (
                 "Alice said HomeWiFi-5G",
                 Some(line("crates/body/src/body.rs", 1)),
-                vec![],
             ),
             (
                 "first_read_timeout",
                 Some(line("crates/s3cret/src/a.rs", 1)),
-                vec![],
             ),
-            (
-                "panic",
-                Some(line("/home/Alice/s3cret.rs", 2)),
-                vec![line("crates/s3cret.rs", 3), line("192.168.1.42", 4)],
-            ),
+            ("panic", Some(line("/home/Alice/s3cret.rs", 2))),
         ] {
             body.stop = Some(pai_ipc::stop_note::Note {
                 kind: kind.into(),
                 at,
-                frames,
-                main_thread: Some(true),
                 pid: 7,
             });
             reports.crash(NOW, None, &body).unwrap();
@@ -4037,10 +4001,7 @@ pub(crate) mod tests {
             crash(3)["stop"],
             json!({"kind": "first_read_timeout", "at": null})
         );
-        assert_eq!(
-            crash(4)["panic"],
-            json!({"file": null, "line": null, "main_thread": true})
-        );
+        assert_eq!(crash(4)["panic"], json!({"file": null, "line": null}));
         assert!(bytes[0].contains(r#""runs":{"core":4"#), "{}", bytes[0]);
         for report in &bytes {
             for secret in SECRETS {

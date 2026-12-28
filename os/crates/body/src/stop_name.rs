@@ -130,7 +130,7 @@ pub fn of_result(
 
 /// A port step's name as the list has it: `other` for any not there.
 pub fn port_step(operation: &str) -> &'static str {
-    pai_msgs::body_stop::STOPS[..8]
+    pai_msgs::body_stop::PORT_STEPS
         .iter()
         .copied()
         .find(|name| *name == operation)

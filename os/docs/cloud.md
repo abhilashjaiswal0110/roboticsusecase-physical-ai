@@ -2258,15 +2258,12 @@ Every report has:
   `at`, `<file>:<line>` of the line of source that decided it, or null when
   not known; left out when the unit kept no note. With the report's
   `build`, `at` names one line of one commit. `panic` is
-  `{file, line, frames?, main_thread}` for a note of kind `panic` (no unit
-  writes one yet): where it panicked, up to 8 of the
-  stack's lampOS frames as `<file>:<line>` (only with line tables in the
-  build: the release build has none today, so `frames` is left out), and
-  whether it was the main thread; said only when the unit exited with
+  `{file, line}` for a note of kind `panic` (no unit
+  writes one yet): where it panicked; said only when the unit exited with
   101, a Rust panic's exit, so a panic the process lived through (caught,
   or on a thread that ended alone) is never said of a later stop; null for
   any other stop. Never a
-  message, a payload, a thread's name or any text the unit was given:
+  message, a payload or any text the unit was given:
   `kind` must be one of the lists, and every `file` one of this build's own
   source files (`crates/cloud/build.rs`), or it is null. A signal (a
   segfault, an OOM kill, the watchdog) writes no note: it says only

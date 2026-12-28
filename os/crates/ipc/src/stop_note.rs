@@ -20,10 +20,10 @@ use std::{
 
 /// The note's file in the unit's runtime folder.
 pub const FILE: &str = "stop-note.json";
-/// The most a note may be, and the most read.
-pub const MOST_BYTES: u64 = 2048;
-/// The most frames a panic's note keeps.
-pub const MOST_FRAMES: usize = 8;
+/// The most one crash report may be, in bytes: `pai-cloud`'s
+/// `reports::MOST_BYTES` is this one. A note is a part of a report, so it
+/// is the most a note may be and the most read too.
+pub const MOST_BYTES: usize = 4_096;
 /// The kind a panic's note says.
 pub const PANIC: &str = "panic";
 
@@ -71,14 +71,6 @@ pub struct Note {
     pub kind: String,
     /// Where it was decided, or where it panicked.
     pub at: Option<Line>,
-    /// For a panic: up to [`MOST_FRAMES`] of the lampOS frames on its
-    /// stack, innermost first, when the build has line tables.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub frames: Vec<Line>,
-    /// Whether it panicked on the process's main thread: never a thread's
-    /// own name, which may be made of anything.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub main_thread: Option<bool>,
     /// The process that wrote it, held to the run's main process.
     pub pid: u32,
 }
@@ -98,7 +90,7 @@ pub fn write(kind: &str, at: Option<Site>) -> io::Result<()> {
     let Some(folder) = folder() else {
         return Ok(());
     };
-    write_in(&folder, &note(kind, at, Vec::new(), None))
+    write_in(&folder, &note(kind, at))
 }
 
 fn line(site: Site) -> Line {
@@ -108,12 +100,10 @@ fn line(site: Site) -> Line {
     }
 }
 
-fn note(kind: &str, at: Option<Site>, frames: Vec<Line>, main_thread: Option<bool>) -> Note {
+fn note(kind: &str, at: Option<Site>) -> Note {
     Note {
         kind: kind.to_owned(),
         at: at.map(line),
-        frames,
-        main_thread,
         pid: std::process::id(),
     }
 }
@@ -122,7 +112,7 @@ fn note(kind: &str, at: Option<Site>, frames: Vec<Line>, main_thread: Option<boo
 /// reader.
 pub fn write_in(folder: &Path, note: &Note) -> io::Result<()> {
     let bytes = serde_json::to_vec(note)?;
-    if bytes.len() as u64 > MOST_BYTES {
+    if bytes.len() > MOST_BYTES {
         return Err(io::Error::other("stop note too large"));
     }
     let temporary = folder.join(format!(".{FILE}.{}", std::process::id()));
@@ -152,8 +142,10 @@ pub fn read(folder: &Path, pid: u32) -> Option<Note> {
         return None;
     }
     let mut bytes = Vec::new();
-    file.take(MOST_BYTES + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > MOST_BYTES {
+    file.take(MOST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MOST_BYTES {
         return None;
     }
     let note: Note = serde_json::from_slice(&bytes).ok()?;
@@ -169,7 +161,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let at = crate::site!();
         assert_eq!(at.file, "crates/ipc/src/stop_note.rs");
-        let written = note("first_read_timeout", Some(at), Vec::new(), None);
+        let written = note("first_read_timeout", Some(at));
         write_in(folder.path(), &written).unwrap();
         let mode = fs::metadata(folder.path().join(FILE))
             .unwrap()
@@ -182,7 +174,7 @@ mod tests {
         assert_eq!(read(folder.path(), 0), None);
         // Too long, not a note, or not a plain file: not taken.
         let path = folder.path().join(FILE);
-        fs::write(&path, vec![b' '; MOST_BYTES as usize + 1]).unwrap();
+        fs::write(&path, vec![b' '; MOST_BYTES + 1]).unwrap();
         assert_eq!(read(folder.path(), std::process::id()), None);
         fs::write(&path, b"Alice said s3cret").unwrap();
         assert_eq!(read(folder.path(), std::process::id()), None);
