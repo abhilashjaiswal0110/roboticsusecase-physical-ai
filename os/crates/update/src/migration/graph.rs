@@ -923,7 +923,7 @@ mod tests {
                 &fixed,
             ] {
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(path, &original).unwrap();
+                fs::write(path, original).unwrap();
             }
             if edited {
                 fs::write(&old, "edited").unwrap();
