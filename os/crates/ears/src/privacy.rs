@@ -98,6 +98,15 @@ impl PublicationGate {
     }
 }
 
+/// What a word that waited said, beside the permission itself.
+pub struct Waited {
+    /// It shut, or speaks for another worker or microphone than the word
+    /// before it.
+    pub shut: bool,
+    /// The permission before it had run out when it was published.
+    pub lapsed: bool,
+}
+
 pub struct LeaseGate {
     clock: String,
     lineage: Option<Lineage>,
@@ -107,6 +116,8 @@ pub struct LeaseGate {
     observed_us: u64,
     last_now: u64,
     until_us: u64,
+    /// Where the last permission ran to, kept past its closing.
+    granted_until_us: u64,
     epoch: u64,
     exhausted: bool,
     /// The Voice worker session that has reported a muted switch. Voice ends
@@ -125,6 +136,7 @@ impl LeaseGate {
             observed_us: 0,
             last_now: 0,
             until_us: 0,
+            granted_until_us: 0,
             epoch: 0,
             exhausted: false,
             muted_session: None,
@@ -176,12 +188,38 @@ impl LeaseGate {
         result
     }
 
+    /// A word that waited while the device opened: judged as of the moment it
+    /// was published, so that an old yes keeps its number's place and grants
+    /// nothing that lasts, and an old shut shuts.
+    pub fn observe_waited(&mut self, message: &Message, now: u64) -> io::Result<Waited> {
+        let before = self.lineage.clone();
+        let lapsed = message.header.at_us >= self.granted_until_us;
+        let published = (message.header.at_us.min(now), message.header.at_unix_ms);
+        let result = self.observe_at(message, now, published);
+        match result {
+            Ok(permitted) => Ok(Waited {
+                shut: !permitted || before != self.lineage,
+                lapsed,
+            }),
+            Err(error) => {
+                self.close();
+                Err(error)
+            }
+        }
+    }
+
     fn observe_inner(&mut self, message: &Message, now: u64, unix_ms: u64) -> io::Result<()> {
+        self.observe_at(message, now, (now, unix_ms)).map(|_| ())
+    }
+
+    /// `judged`: the lease clock and wall clock the message's freshness is
+    /// read against. Whether the word permits.
+    fn observe_at(&mut self, message: &Message, now: u64, judged: (u64, u64)) -> io::Result<bool> {
         self.clock(now)?;
         // Expiry is a discontinuity even if a fresh replacement is already
         // queued. Close the old handle before that replacement can reopen it.
         let _ = self.permit(now)?;
-        let lease = MicrophonePrivacy::from_message(message, &self.clock, now, unix_ms)
+        let lease = MicrophonePrivacy::from_message(message, &self.clock, judged.0, judged.1)
             .map_err(|_| invalid("invalid microphone privacy envelope or lease"))?;
         let next = Lineage {
             session: lease.session_id.clone(),
@@ -254,16 +292,22 @@ impl LeaseGate {
             self.until_us = lease
                 .expires_at_us
                 .min(lease.observed_us.saturating_add(FRESH_US));
+            self.granted_until_us = self.until_us;
         } else {
             self.close();
         }
-        Ok(())
+        Ok(lease.permitted)
     }
 }
 
 /// `read` must be nonblocking and bounded. Dropping a handle must release it;
 /// `discard` abandons driver buffers before that release, never drains audio.
 pub trait Capture {
+    /// The device records from here on, not from when it was opened: called
+    /// once, only under a permission that holds.
+    fn start(&mut self) -> io::Result<()> {
+        Ok(())
+    }
     fn read(&mut self, samples: &mut [i16]) -> io::Result<usize>;
     fn discard(&mut self) -> io::Result<()>;
 }
@@ -401,7 +445,7 @@ impl<D: Capture> CaptureOwner<D> {
         lamp_speaking: bool,
         current: impl FnMut() -> bool,
     ) -> io::Result<Option<Emission>> {
-        self.tick_export_while(now, open, lamp_speaking, current, |_, _, _, _| {})
+        self.tick_export_while(now, open, || None, lamp_speaking, current, |_, _, _, _| {})
     }
 
     /// Optional borrowed PCM handoff, only after the complete read passed its
@@ -410,6 +454,7 @@ impl<D: Capture> CaptureOwner<D> {
         &mut self,
         mut now: impl FnMut() -> u64,
         mut open: impl FnMut() -> io::Result<D>,
+        mut waiting: impl FnMut() -> Option<Message>,
         lamp_speaking: bool,
         mut current: impl FnMut() -> bool,
         mut export: impl FnMut(&[i16; BLOCK], Permit, u64, u64),
@@ -432,10 +477,47 @@ impl<D: Capture> CaptureOwner<D> {
                 self.invalidate()?;
                 return Ok(None);
             }
-            let Some(current) = self.maintain(now())? else {
-                return Ok(None);
-            };
-            permit = current;
+            // A device can take longer to open, or to start, than a permission
+            // lasts (some 200 ms on a HAT v2): what was said meanwhile is taken
+            // in behind the one and again behind the other.
+            for started in [false, true] {
+                let mut shut = false;
+                while let Some(message) = waiting() {
+                    match self.gate.observe_waited(&message, now()) {
+                        // Once it records, a permission that ran out before
+                        // the next word counts as a shut.
+                        Ok(said) => shut |= said.shut || started && said.lapsed,
+                        Err(_) => {
+                            self.invalidate()?;
+                            return Ok(None);
+                        }
+                    }
+                }
+                if shut {
+                    // Not one block from an opening a shut fell into.
+                    self.close_handle()?;
+                    return Ok(None);
+                }
+                // The words above may have ended the era this handle was opened
+                // in: it lives on only under a permission that is fresh now.
+                if let Some(fresh) = self.gate.permit(now())? {
+                    self.handle_epoch = fresh.epoch;
+                }
+                let Some(fresh) = self.maintain(now())? else {
+                    return Ok(None);
+                };
+                permit = fresh;
+                if !started {
+                    if !current() {
+                        self.invalidate()?;
+                        return Ok(None);
+                    }
+                    if let Err(error) = self.handle.as_mut().expect("just opened").start() {
+                        self.close_handle()?;
+                        return Err(error);
+                    }
+                }
+            }
         }
         if self.filled == 0 {
             self.partial_permit = Some(permit);

@@ -69,7 +69,19 @@ struct Fake {
     fail_discard: bool,
 }
 
+thread_local! {
+    /// When each device of this test began to record.
+    static STARTS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    /// How long a device of this test takes to start.
+    static START_US: Cell<u64> = const { Cell::new(0) };
+}
+
 impl Capture for Fake {
+    fn start(&mut self) -> io::Result<()> {
+        STARTS.with_borrow_mut(|starts| starts.push(self.clock.get()));
+        self.clock.set(self.clock.get() + START_US.get());
+        Ok(())
+    }
     fn read(&mut self, into: &mut [i16]) -> io::Result<usize> {
         self.events
             .borrow_mut()
@@ -769,6 +781,7 @@ fn pcm_export_requires_a_complete_current_read_and_keeps_its_source_time() {
                         fail_discard: false,
                     })
                 },
+                || None,
                 false,
                 || fence_stays || clock.get() == START,
                 |samples, permit, sequence, at_us| {
@@ -809,6 +822,7 @@ fn pcm_partial_read_is_destroyed_by_mute_and_never_replayed_after_reopen() {
         .tick_export_while(
             || clock.get(),
             || panic!("muted"),
+            || None,
             false,
             || true,
             |_, _, _, _| copies += 1,
@@ -833,6 +847,7 @@ fn pcm_partial_read_is_destroyed_by_mute_and_never_replayed_after_reopen() {
         .tick_export_while(
             || clock.get(),
             || panic!("already open"),
+            || None,
             false,
             || true,
             |_, permit, sequence, at| stamps.push((permit, sequence, at)),
@@ -913,6 +928,7 @@ fn closing_between_complete_blocks_leaves_one_sequence_gap_even_for_a_short_mute
                     fail_discard: false,
                 })
             },
+            || None,
             false,
             || true,
             |_, _, sequence, _| emitted.push(sequence),
@@ -954,4 +970,192 @@ fn read_failure_reserves_a_gap_and_sequence_exhaustion_still_drops_the_handle() 
             )
             .is_err()
     );
+}
+
+/// A HAT v2's ES8389 takes some 200 ms to open, and Voice says its permission
+/// every 10 ms meanwhile. The program's capture thread as it is: each turn it takes the
+/// renewals that are waiting, then ticks, and behind a slow open it takes those
+/// that came meanwhile. `said` gives what Voice said at a time, or nothing.
+/// Returns when each block came out, after the start.
+fn beside_a_slow_chip(
+    fixture: &mut Fixture,
+    said: impl Fn(u64) -> Option<(&'static str, u64, bool)>,
+) -> Vec<u64> {
+    const OPEN_US: u64 = 200_000;
+    const RENEW_US: u64 = 10_000;
+    let clock = fixture.clock.clone();
+    let events = fixture.events.clone();
+    let (mut due, mut sequence) = (START, 0);
+    // The next renewal that is waiting by now.
+    let renewal = RefCell::new(move |now: u64| {
+        while due <= now {
+            let at = due;
+            due += RENEW_US;
+            if let Some((session, generation, permitted)) = said(at - START) {
+                sequence += 1;
+                let mut renewal = lease(sequence, at, permitted);
+                renewal.session_id = session.into();
+                renewal.microphone_generation = generation;
+                return Some(envelope(renewal));
+            }
+        }
+        None
+    });
+    let mut blocks = Vec::new();
+    while clock.get() < START + 3_000_000 {
+        loop {
+            let message = (renewal.borrow_mut())(clock.get());
+            let Some(message) = message else { break };
+            // A refused word closes the gate; the program goes on.
+            let _ = fixture.owner.observe(&message, clock.get(), 10_000);
+        }
+        let emission = fixture
+            .owner
+            .tick_export_while(
+                || clock.get(),
+                || {
+                    events.borrow_mut().push((Event::Open, clock.get()));
+                    clock.set(clock.get() + OPEN_US);
+                    Ok(Fake {
+                        clock: clock.clone(),
+                        events: events.clone(),
+                        count: BLOCK,
+                        read_us: 0,
+                        fail_read: false,
+                        fail_discard: false,
+                    })
+                },
+                || (renewal.borrow_mut())(clock.get()),
+                false,
+                || true,
+                |_, _, _, _| {},
+            )
+            .unwrap();
+        if emission.is_some() {
+            blocks.push(clock.get() - START);
+        }
+        // One turn of the program's loop.
+        clock.set(clock.get() + 2_000);
+    }
+    blocks
+}
+
+fn times(fixture: &Fixture, kind: Event) -> Vec<u64> {
+    fixture
+        .events
+        .borrow()
+        .iter()
+        .filter(|(event, _)| *event == kind)
+        .map(|(_, at)| at - START)
+        .collect()
+}
+
+#[test]
+fn a_chip_that_takes_200_ms_to_open_is_heard() {
+    let mut fixture = Fixture::new();
+    let blocks = beside_a_slow_chip(&mut fixture, |_| Some((SESSION, 1, true)));
+    let opens = times(&fixture, Event::Open);
+    assert!(
+        !blocks.is_empty(),
+        "not one block in 3 s; opened {} times",
+        opens.len()
+    );
+    assert!(
+        times(&fixture, Event::Read)[0] >= 200_000,
+        "read before the chip was open"
+    );
+    assert_eq!(opens.len(), 1, "one opening is enough: {opens:?}");
+    let starts = STARTS.with_borrow(Clone::clone);
+    assert_eq!(
+        starts,
+        [START + 200_000],
+        "it records only under a permission"
+    );
+}
+
+#[test]
+fn a_mute_while_a_slow_chip_opens_gets_not_one_block_from_that_opening() {
+    let mut fixture = Fixture::new();
+    // Muted from 100 ms to 140 ms, then a new worker permits again.
+    beside_a_slow_chip(&mut fixture, |at| {
+        Some(match at {
+            0..100_000 => (SESSION, 1, true),
+            100_000..140_000 => (SESSION, 2, false),
+            _ => ("fedcba9876543210", 3, true),
+        })
+    });
+    let events = fixture.events.borrow();
+    let first_drop = events
+        .iter()
+        .position(|(event, _)| *event == Event::Drop)
+        .expect("the first opening is let go");
+    assert!(
+        events[..first_drop]
+            .iter()
+            .all(|(event, _)| *event != Event::Read),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_slow_chip_with_nothing_new_said_gives_no_block_and_stays_closed() {
+    let mut fixture = Fixture::new();
+    let blocks = beside_a_slow_chip(&mut fixture, |at| (at == 0).then_some((SESSION, 1, true)));
+    assert!(blocks.is_empty(), "{blocks:?}");
+    assert!(times(&fixture, Event::Read).is_empty());
+    assert!(STARTS.with_borrow(Vec::is_empty), "it recorded unpermitted");
+    assert!(!fixture.owner.is_open());
+}
+
+/// Nobody has measured which of the two the 200 ms are.
+#[test]
+fn a_chip_that_is_slow_to_start_is_heard() {
+    for start_us in [60_000, 200_000] {
+        START_US.set(start_us);
+        let mut fixture = Fixture::new();
+        let blocks = beside_a_slow_chip(&mut fixture, |_| Some((SESSION, 1, true)));
+        let opens = times(&fixture, Event::Open);
+        assert!(
+            !blocks.is_empty(),
+            "start of {start_us} us: not one block; opened {} times",
+            opens.len()
+        );
+        assert_eq!(opens.len(), 1, "start of {start_us} us: {opens:?}");
+    }
+}
+
+/// The chip records from its start: what falls into it must not come out.
+fn not_one_block_from_the_first_opening(said: impl Fn(u64) -> Option<(&'static str, u64, bool)>) {
+    START_US.set(200_000);
+    let mut fixture = Fixture::new();
+    beside_a_slow_chip(&mut fixture, said);
+    let events = fixture.events.borrow();
+    let first_drop = events
+        .iter()
+        .position(|(event, _)| *event == Event::Drop)
+        .expect("the first opening is let go");
+    assert!(
+        events[..first_drop]
+            .iter()
+            .all(|(event, _)| *event != Event::Read),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_mute_while_a_slow_chip_starts_gets_not_one_block_from_that_opening() {
+    not_one_block_from_the_first_opening(|at| {
+        Some(match at {
+            0..250_000 => (SESSION, 1, true),
+            250_000..290_000 => (SESSION, 2, false),
+            _ => ("fedcba9876543210", 3, true),
+        })
+    });
+}
+
+#[test]
+fn a_silence_while_a_slow_chip_starts_gets_not_one_block_from_that_opening() {
+    not_one_block_from_the_first_opening(|at| {
+        (!(250_000..350_000).contains(&at)).then_some((SESSION, 1, true))
+    });
 }

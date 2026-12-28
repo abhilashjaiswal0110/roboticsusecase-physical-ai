@@ -33,6 +33,9 @@ use std::{
 const TICK: Duration = Duration::from_millis(2);
 const BATCH: usize = 16;
 const CAPACITY: usize = 16;
+/// The words that wait for the capture thread while a device opens: Voice
+/// says one every 10 ms, so this holds 640 ms of them.
+const WAITING: usize = 64;
 const RETRY_US: u64 = 2_000_000;
 
 enum Device {
@@ -93,12 +96,19 @@ impl Device {
         {
             return Err(io::Error::other("room microphone rate is not 16 kHz"));
         }
-        pcm.start().map_err(io::Error::other)?;
         Ok(Self::Alsa(pcm))
     }
 }
 
 impl Capture for Device {
+    fn start(&mut self) -> io::Result<()> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Alsa(pcm) => pcm.start().map_err(io::Error::other),
+            Self::Bus(_) => Ok(()),
+        }
+    }
+
     fn read(&mut self, samples: &mut [i16]) -> io::Result<usize> {
         match self {
             Self::Bus(input) => input.read(samples),
@@ -689,7 +699,7 @@ pub(super) fn run(arguments: &Arguments) -> io::Result<()> {
             .update(None, revoke_before_close.publication.generation());
         revoke_before_close.pcm.invalidate();
     });
-    let (send_input, input) = mpsc::sync_channel(CAPACITY);
+    let (send_input, input) = mpsc::sync_channel(WAITING);
     let (output, receive_output) = mpsc::sync_channel(CAPACITY);
     let (classes, receive_classes) = start_classes(
         pai_env::var("PAI_PRIVACY_CONTROLS").ok().as_deref(),
@@ -778,6 +788,14 @@ pub(super) fn run(arguments: &Arguments) -> io::Result<()> {
                 match owner.tick_export_while(
                     pai_ipc::monotonic_us,
                     || Device::open(&arguments.device, arguments.bus.as_deref()),
+                    // A word from before a fence is not for this opening; the
+                    // fence itself then closes it.
+                    || {
+                        input
+                            .try_iter()
+                            .find(|input| input.fence == seen_fence)
+                            .map(|input| input.message)
+                    },
                     shared.speaking.load(Ordering::Acquire),
                     || seen_fence == shared.publication.generation(),
                     |samples, permit, sequence, captured_at_us| {
@@ -855,6 +873,18 @@ pub(super) fn run(arguments: &Arguments) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// The capture thread takes nothing while the chip opens: what Voice
+    /// says meanwhile must fit, or the full queue takes the permission away.
+    #[test]
+    fn the_queue_holds_what_voice_says_while_a_slow_chip_opens() {
+        // Voice's declared period for voice/privacy, and a HAT v2's opening.
+        let (opening_us, said_every_us) = (200_000, 10_000);
+        let (sender, _capture) = std::sync::mpsc::sync_channel(super::WAITING);
+        for word in 0..opening_us / said_every_us {
+            assert!(sender.try_send(word).is_ok(), "full at {word}");
+        }
+    }
+
     use super::*;
 
     /// No classifier on any route but `on` and `no-slide`: no thread, no
