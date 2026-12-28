@@ -74,8 +74,9 @@ fn fresh<'a, T>(
             part,
             Verdict::Fail,
             &format!(
-                "the newest {topic} is {:.1} s old: {owner} stopped giving it",
-                seen.age.as_secs_f64()
+                "the newest {topic} is {:.1} s old: {owner} {}",
+                seen.age.as_secs_f64(),
+                RoomSound::LEVEL_STOPPED
             ),
         )
         .with("age_s", format!("{:.1}", seen.age.as_secs_f64()))),
