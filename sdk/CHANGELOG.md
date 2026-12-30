@@ -26,6 +26,10 @@ kit needs: see [Publish your app](../os/crates/tasks/script-helper/README.md#pub
 | `say` for think fast and think slow | 0.1.48 |
 | `pai program deploy` takes the library along to an older lamp | 0.1.46 |
 
+## 0.1.113rc18.dev0 · not released
+
+- When a relay or proxy in your network answers for the site (502, 503 or 504), or the line breaks, pai asks again for about half a minute before it says it could not reach the site. It says that it is trying again. It never repeats an upload.
+
 ## 0.1.113rc17 · not released
 
 - It has everything listed under 0.1.113rc16 too, which was never published.
