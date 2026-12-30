@@ -28,6 +28,7 @@ kit needs: see [Publish your app](../os/crates/tasks/script-helper/README.md#pub
 
 ## 0.1.113rc17.dev0 · not released
 
+- When a relay or proxy in your network answers for the site (502, 503 or 504), or the line breaks, pai asks again for about half a minute before it says it could not reach the site. It says that it is trying again. It never repeats an upload.
 - The address `pai robot new` prints shows the lamp. It was an empty page until you opened a room.
 - Without Chrome, `pai env open` says which browser to install, and no longer to fix the environment's source. `pai env test` says when your robot is in another environment, and how to open yours again.
 
