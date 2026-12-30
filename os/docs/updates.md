@@ -3893,9 +3893,11 @@ migration job leaves a 21233 lamp (the job writes no image file, #12192
 R16b on 25554), or one whose part was found only after its switch, gets them
 at the first round in which the settings writer matches the running
 `lamp-update` (`Run::parts_owed`, #13205). A lamp that climbed to 21233
-before the rename may still have its writer, which cannot apply the new
+before the rename may still have 21233's writer, which cannot apply the new
 paths. Until the writer matches, the files stay owed and the round leaves
-`parts-seen` alone. Once it matches, the round reads the parts, records
+`parts-seen` alone. If the writer is missing or the running updater was
+put back as writer for good, these files stay owed until a matching writer
+is installed. Once it matches, the round reads the parts, records
 them, plans the same subset, and switches to the build it runs with those
 files alone. Once a round finds nothing owed (no part, the files already the
 build's or kept, or the build put back on this lamp), `parts-seen` in the
