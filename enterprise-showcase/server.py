@@ -72,7 +72,25 @@ class ShowcaseHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
+    def _check_post_origin_and_type(self) -> bool:
+        port = self.server.server_address[1]
+        allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in allowed_origins:
+            self._send_json({"ok": False, "error": "Forbidden origin"}, HTTPStatus.FORBIDDEN)
+            return False
+        content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            self._send_json(
+                {"ok": False, "error": "Content-Type must be application/json"},
+                HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+            )
+            return False
+        return True
+
     def do_POST(self) -> None:
+        if not self._check_post_origin_and_type():
+            return
         path = self.path.split("?", 1)[0]
         try:
             body = self._read_json()

@@ -220,8 +220,18 @@ def get_live_status() -> dict[str, Any]:
         with pai.connect(info["name"], timeout=5.0):
             topics = pai.topics()
             services = pai.services()
-            presence = pai.latest("room/presence")
-            light_state = pai.latest("light/drawn") or pai.latest("light/state")
+            advertised = {t["topic"] for t in topics if isinstance(t, dict) and "topic" in t}
+
+            def safe_latest(topic_name: str) -> Any:
+                if topic_name not in advertised:
+                    return None
+                try:
+                    return pai.latest(topic_name, timeout=0.5)
+                except pai.LampError:
+                    return None
+
+            presence = safe_latest("room/presence")
+            light_state = safe_latest("light/drawn") or safe_latest("light/state")
             enterprise_topics = {}
             for topic_name in (
                 "enterprise/reception/event",
@@ -229,12 +239,9 @@ def get_live_status() -> dict[str, Any]:
                 "enterprise/incident/state",
                 "enterprise/showcase/last",
             ):
-                try:
-                    val = pai.latest(topic_name)
-                    if val is not None:
-                        enterprise_topics[topic_name] = val
-                except pai.LampError:
-                    pass
+                val = safe_latest(topic_name)
+                if val is not None:
+                    enterprise_topics[topic_name] = val
     return {
         "ok": True,
         "robot": info,
